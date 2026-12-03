@@ -1,0 +1,46 @@
+//≤ªŒ»∂®£¨On^1.3
+
+#include <iostream>
+#include <stdlib.h>
+#include <time.h>
+using namespace std;
+void ShellSort(int arr[],int size)
+{   for(int gap=size/2;gap>0;gap/=2)
+    {   for(int i=gap;i<size;i++)
+        {
+            int val=arr[i];
+            int j=i-gap;
+            for(;j>=0;j-=gap)
+            {
+                if(arr[j]<=val)
+                {
+                    break;
+                }
+                arr[j+gap]=arr[j];
+            }
+            arr[j+gap]=val;
+        }
+    }
+}
+
+
+int main()
+{
+    srand(time(0));
+    int arr[10];
+    for(int i=0;i<10;i++)
+    {arr[i]=rand()%100;
+    cout<<arr[i]<<" ";
+    }
+    cout<<endl;
+    ShellSort(arr,10);
+    for(int i=0;i<10;i++)
+    {
+        cout<<arr[i]<<" ";
+    }
+    cout<<endl;
+}
+// //????????????????????????? gap,
+// ??? gap ????????????????????
+// ?????????????? gap????????
+// ?? gap=1????????????????????
