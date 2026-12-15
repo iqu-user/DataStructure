@@ -48,7 +48,7 @@ public:
             parent->right_=node;
         }
         //如果新插入的红色节点，父节点也是红色，不满足红黑树的性质，进行插入调整操作
-        if(RED=color(parent))
+        if(RED==color(parent))
         {
             fixAfterInsert(node);
         }
@@ -90,7 +90,7 @@ public:
             {
                 pre=pre->right_;
             }
-            cur_->data_=pre->data_;
+            cur->data_=pre->data_;
             cur=pre;//cur指向前驱结点，方便下面情况123一起操作
         }
 
@@ -195,9 +195,9 @@ public:
         node->color_=color;
     }
     //返回节点的左孩子
-    Node *left_(Node *node){return node->left_;}
+    Node *left(Node *node){return node->left_;}
     //返回节点的右孩子
-    Node *right_(Node *node){return node->right_;}
+    Node *right(Node *node){return node->right_;}
     //返回节点的父亲
     Node *parent(Node *node){return node->parent_;}
     
@@ -206,7 +206,7 @@ public:
     {
         Node *child=node->right_;
 //相比AVL增加了改一下根节点的父母和现在的新的根节点的父母的孩子域
-        child->parent_=node->parent;
+        child->parent_=node->parent_;
         if(node->parent_==nullptr)//根节点父母的孩子域
         {
             //node本身就是root节点
@@ -214,7 +214,7 @@ public:
         }
         else
         {
-            if(node->parent_->left==node)
+            if(node->parent_->left_==node)
             {
                 //node原来在父节点的左孩子
                 node->parent_->left_=child;
@@ -229,7 +229,7 @@ public:
         node->right_=child->left_;
         if(child->left_!=nullptr)
         {
-            child->left_->parent=node;
+            child->left_->parent_=node;
         }
 //3
         child->left_=node;
@@ -339,7 +339,7 @@ public:
     //红黑树的删除调整操作,从代码可以看出来最多旋转3次
     void fixAfterRemove(Node *node)
     {
-        while(color(node)==BLACK)//情况3会把node向上移
+        while(node!=root_&&color(node)==BLACK)//情况3会把node向上移
         {
             if(left(parent(node))==node)
             {
@@ -353,15 +353,15 @@ public:
                     brother=right(parent(node));//更新brother
                 }
 
-                if(color(left(brother))==BLACK&&color(right(brother)==BLACK))//情况3
+                if(color(left(brother))==BLACK&&color(right(brother))==BLACK)//情况3
                 {
                     setColor(brother,RED);
-                    node=parent(ndoe);
+                    node=parent(node);
                     //接下来，如果node是红色，那么跳出，如果不是红色，就继续while循环
                 }
                 else
                 {
-                    if(color(right(brother)!=RED))//情况2
+                    if(color(right(brother))!=RED)//情况2
                     {
                         setColor(brother,RED);
                         setColor(left(brother),BLACK);
@@ -370,7 +370,7 @@ public:
                     }
 
                     //归结到情况1
-                    setColor(brother,color(parent(node));
+                    setColor(brother,color(parent(node)));
                     setColor(parent(node),BLACK);
                     setColor(right(brother),BLACK);
                     leftRotate(parent(node));
@@ -389,15 +389,15 @@ public:
                     brother=left(parent(node));//更新brother
                 }
 
-                if(color(left(brother))==BLACK&&color(right(brother)==BLACK))//情况3
+                if(color(left(brother))==BLACK&&color(right(brother))==BLACK)//情况3
                 {
                     setColor(brother,RED);
-                    node=parent(ndoe);
+                    node=parent(node);
                     //接下来，如果node是红色，那么跳出，如果不是红色，就继续while循环
                 }
                 else
                 {
-                    if(color(left(brother)!=RED))//情况2
+                    if(color(left(brother))!=RED)//情况2
                     {
                         setColor(brother,RED);
                         setColor(right(brother),BLACK);
@@ -406,7 +406,7 @@ public:
                     }
 
                     //归结到情况1
-                    setColor(brother,color(parent(node));
+                    setColor(brother,color(parent(node)));
                     setColor(parent(node),BLACK);
                     setColor(left(brother),BLACK);
                     rightRotate(parent(node));
@@ -427,9 +427,15 @@ public:
 
 int main()
 {
+    RBTree<int>rb;
+    for(int i=1;i<=10;i++)
+    {
+        rb.insert(i);
+    }
 
-
-
-
+    rb.remove(9);
+    rb.remove(10);
+    rb.remove(5);
+    rb.remove(3);
     return 0;
 }

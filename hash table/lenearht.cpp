@@ -147,7 +147,7 @@ private:
         Bucket *newTable=new Bucket[primes_[primeIdx_]];
         for(int i=0;i<tableSize_;i++)
         {
-            if(table_[i].state_=STATE_USING)//旧表有效的数据，重新哈希放到扩容后的新表
+            if(table_[i].state_==STATE_USING)//旧表有效的数据，重新哈希放到扩容后的新表
             {
                 int idx=table_[i].key_%primes_[primeIdx_];
 
