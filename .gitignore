@@ -9,3 +9,8 @@
 # finalproject: C source, docs and data
 !finalproject/
 !finalproject/**
+# finalproject build artifacts
+finalproject/**/*.exe
+finalproject/**/*.o
+finalproject/**/*.obj
+finalproject/**/*.out
