@@ -1523,8 +1523,12 @@ static int validate_and_rebuild_dataset(AppState *app, ValidationReport *report_
                 if (strcmp(first->offering->term, app->current_term) != 0) {
                     continue;
                 }
+                if (first->status != SEL_SELECTED) {
+                    continue;
+                }
                 for (second = first->next; second != NULL; second = second->next) {
-                    if (strcmp(second->offering->term, app->current_term) == 0 &&
+                    if (second->status == SEL_SELECTED &&
+                        strcmp(second->offering->term, app->current_term) == 0 &&
                         strcmp(first->offering->course->code,
                                second->offering->course->code) == 0) {
                         ++report.rule1_conflicts;

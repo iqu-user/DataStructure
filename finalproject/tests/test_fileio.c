@@ -141,13 +141,13 @@ static void assert_common_dataset(AppState *app, const ValidationReport *report)
     assert(app->next_selection_no == 406);
     assert(app->next_waitlist_no == 12);
 
-    assert(report->rule1_conflicts == 12);
+    assert(report->rule1_conflicts == 3);
     assert(report->completed_set_mismatches == 0);
     assert(report->credit_mismatches == 0);
     assert(report->offering_count_mismatches == 0);
     assert(report->time_conflicts == 0);
     assert(report->waitlist_mismatches == 0);
-    assert(report->total_warnings == 12);
+    assert(report->total_warnings == 3);
 
     stats = get_selection_stats(app);
     assert(stats.selections == 405);

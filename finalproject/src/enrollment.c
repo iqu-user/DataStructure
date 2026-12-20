@@ -34,18 +34,47 @@ static int belongs_to_app(const AppState *app, const Student *student, const Off
     return 1;
 }
 
-static int student_has_current_course(const Student *student,
-                                      const char *current_term,
-                                      const char *course_code,
-                                      const Selection *ignore)
+static int count_current_selected_same_course(const Student *student,
+                                              const char *current_term,
+                                              const char *course_code,
+                                              Selection **out_single)
+{
+    Selection *selection;
+    Selection *single = NULL;
+    int count = 0;
+
+    if (out_single != NULL) {
+        *out_single = NULL;
+    }
+
+    for (selection = student->selections; selection != NULL; selection = selection->next) {
+        if (selection->status != SEL_SELECTED ||
+            selection->offering == NULL || selection->offering->course == NULL) {
+            continue;
+        }
+        if (strcmp(selection->offering->term, current_term) == 0 &&
+            strcmp(selection->offering->course->code, course_code) == 0) {
+            ++count;
+            single = selection;
+        }
+    }
+
+    if (out_single != NULL && count == 1) {
+        *out_single = single;
+    }
+    return count;
+}
+
+static int has_current_waitlisted_same_course(const Student *student,
+                                              const char *current_term,
+                                              const char *course_code,
+                                              const Selection *ignore)
 {
     const Selection *selection;
 
     for (selection = student->selections; selection != NULL; selection = selection->next) {
-        if (selection == ignore) {
-            continue;
-        }
-        if (selection->offering == NULL || selection->offering->course == NULL) {
+        if (selection == ignore || selection->status != SEL_WAITLISTED ||
+            selection->offering == NULL || selection->offering->course == NULL) {
             continue;
         }
         if (strcmp(selection->offering->term, current_term) == 0 &&
@@ -54,6 +83,14 @@ static int student_has_current_course(const Student *student,
         }
     }
     return 0;
+}
+
+static int student_has_current_course(const Student *student,
+                                      const char *current_term,
+                                      const char *course_code)
+{
+    return count_current_selected_same_course(student, current_term, course_code, NULL) > 0 ||
+           has_current_waitlisted_same_course(student, current_term, course_code, NULL);
 }
 
 static int prerequisites_satisfied(const Student *student, const Course *course)
@@ -69,12 +106,15 @@ static int prerequisites_satisfied(const Student *student, const Course *course)
     return 1;
 }
 
-static int has_time_conflict(const Student *student, const Offering *offering)
+static int has_time_conflict(const Student *student,
+                             const Offering *offering,
+                             const Offering *ignore_offering)
 {
     int period;
 
     for (period = offering->start_period; period <= offering->end_period; ++period) {
-        if (student->timetable[offering->weekday][period - 1] != NULL) {
+        const Offering *existing = student->timetable[offering->weekday][period - 1];
+        if (existing != NULL && existing != ignore_offering) {
             return 1;
         }
     }
@@ -152,9 +192,15 @@ static int format_current_time(char *buffer, size_t buffer_size)
 
 static int candidate_can_be_promoted(const AppState *app,
                                      const Offering *offering,
-                                     const Selection *candidate)
+                                     Selection *candidate,
+                                     Selection **out_old_selected)
 {
     Student *student;
+    Selection *old_selected = NULL;
+
+    if (out_old_selected != NULL) {
+        *out_old_selected = NULL;
+    }
 
     if (candidate == NULL || candidate->offering != offering ||
         candidate->status != SEL_WAITLISTED || candidate->student == NULL) {
@@ -162,22 +208,44 @@ static int candidate_can_be_promoted(const AppState *app,
     }
 
     student = candidate->student;
-    if (!belongs_to_app(app, student, offering)) {
+    if (!belongs_to_app(app, student, offering) ||
+        strcmp(offering->term, app->current_term) != 0) {
         return 0;
     }
 
-    if (student_has_current_course(student, app->current_term,
-                                   offering->course->code, candidate)) {
+    if (has_current_waitlisted_same_course(student, app->current_term,
+                                           offering->course->code, candidate)) {
         return 0;
     }
+
+    if (count_current_selected_same_course(student, app->current_term,
+                                            offering->course->code, &old_selected) > 1) {
+        return 0;
+    }
+    if (old_selected != NULL && old_selected->offering == offering) {
+        return 0;
+    }
+
     if (!prerequisites_satisfied(student, offering->course)) {
         return 0;
     }
-    if (has_time_conflict(student, offering)) {
+    if (has_time_conflict(student, offering,
+                          old_selected != NULL ? old_selected->offering : NULL)) {
         return 0;
     }
-    if (student->current_credits + offering->course->credits > student->max_credits) {
-        return 0;
+
+    {
+        int projected = student->current_credits;
+        if (old_selected != NULL) {
+            projected -= old_selected->offering->course->credits;
+        }
+        if (projected + offering->course->credits > student->max_credits) {
+            return 0;
+        }
+    }
+
+    if (out_old_selected != NULL) {
+        *out_old_selected = old_selected;
     }
     return 1;
 }
@@ -195,8 +263,9 @@ static void promote_waitlisted(AppState *app,
     while (queue->head != NULL && offering->enrolled_count < offering->capacity) {
         WaitNode *head = queue->head;
         Selection *candidate = head->selection;
+        Selection *old_selected = NULL;
 
-        if (!candidate_can_be_promoted(app, offering, candidate)) {
+        if (!candidate_can_be_promoted(app, offering, candidate, &old_selected)) {
             report->head_blocked = 1;
             break;
         }
@@ -206,6 +275,16 @@ static void promote_waitlisted(AppState *app,
             break;
         }
         free(head);
+
+        if (old_selected != NULL) {
+            Offering *old_offering = old_selected->offering;
+
+            (void)selection_list_remove(candidate->student, old_selected);
+            candidate->student->current_credits -= old_offering->course->credits;
+            remove_from_timetable(candidate->student, old_offering);
+            --old_offering->enrolled_count;
+            free(old_selected);
+        }
 
         candidate->status = SEL_SELECTED;
         candidate->student->current_credits += offering->course->credits;
@@ -221,11 +300,13 @@ EnrollmentResult enrollment_select(AppState *app,
                                    Selection **out_selection)
 {
     Selection *selection;
+    Selection *old_selected = NULL;
     char record_id[RECORD_ID_LEN];
     char select_time[TIME_STR_LEN];
     char waitlist_id[QUEUE_ID_LEN];
     WaitQueue *queue;
     Course *course;
+    int is_full;
 
     if (out_selection != NULL) {
         *out_selection = NULL;
@@ -240,21 +321,43 @@ EnrollmentResult enrollment_select(AppState *app,
     }
 
     course = offering->course;
+    is_full = (offering->enrolled_count >= offering->capacity);
 
-    if (student_has_current_course(student, app->current_term, course->code, NULL)) {
-        return ENROLL_SAME_COURSE;
+    if (!is_full) {
+        /* 有空位时直接选课：不允许本学期已有同课程的教学班或候补请求。 */
+        if (student_has_current_course(student, app->current_term, course->code)) {
+            return ENROLL_SAME_COURSE;
+        }
+    } else {
+        /*
+         * 满员进入候补时，允许“已在同课程另一教学班”的学生候补，视为转班申请；
+         * 但不能已有同课程的其他候补请求，也不能同时选中两个同课程教学班。
+         */
+        if (has_current_waitlisted_same_course(student, app->current_term,
+                                               course->code, NULL) ||
+            count_current_selected_same_course(student, app->current_term,
+                                                course->code, &old_selected) > 1) {
+            return ENROLL_SAME_COURSE;
+        }
     }
 
     if (!prerequisites_satisfied(student, course)) {
         return ENROLL_MISSING_PREREQUISITE;
     }
 
-    if (has_time_conflict(student, offering)) {
+    if (has_time_conflict(student, offering,
+                          old_selected != NULL ? old_selected->offering : NULL)) {
         return ENROLL_TIME_CONFLICT;
     }
 
-    if (student->current_credits + course->credits > student->max_credits) {
-        return ENROLL_CREDIT_LIMIT;
+    {
+        int projected = student->current_credits;
+        if (old_selected != NULL) {
+            projected -= old_selected->offering->course->credits;
+        }
+        if (projected + course->credits > student->max_credits) {
+            return ENROLL_CREDIT_LIMIT;
+        }
     }
 
     if (format_selection_id(app, record_id, sizeof(record_id)) != 0 ||
@@ -262,7 +365,7 @@ EnrollmentResult enrollment_select(AppState *app,
         return ENROLL_INVALID;
     }
 
-    if (offering->enrolled_count >= offering->capacity) {
+    if (is_full) {
         queue = offering->wait_queue;
         if (queue == NULL ||
             format_waitlist_id(app, waitlist_id, sizeof(waitlist_id)) != 0) {

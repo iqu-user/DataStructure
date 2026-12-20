@@ -366,12 +366,22 @@ static void test_enrollment_rules(void)
     student_three = add_test_student(&app, "T200000003", 30);
     assert(codeset_add(&student_three->completed_courses, "C003") == 0);
     assert(enrollment_select(&app, student_three, k005, NULL) == ENROLL_SELECTED);
-    assert(enrollment_select(&app, student_three, k006, NULL) == ENROLL_SAME_COURSE);
-    assert(student_three->current_credits == 4);
-    assert(k006->wait_queue->count == 6);
+    {
+        Selection *switch_request = NULL;
+        assert(enrollment_select(&app, student_three, k006, &switch_request) == ENROLL_WAITLISTED);
+        assert(switch_request != NULL);
+        assert(switch_request->status == SEL_WAITLISTED);
+        assert(switch_request->offering == k006);
+        assert(student_three->current_credits == 4);
+        assert(k006->wait_queue->count == 7);
+        assert(k006->wait_queue->tail != NULL);
+        assert(k006->wait_queue->tail->selection == switch_request);
+        assert(strcmp(k006->wait_queue->tail->queue_id, "H012") == 0);
+    }
     assert(enrollment_drop(&app, student_three, k005, &promotion) == ENROLL_DROPPED);
     assert(promotion.promoted_count == 0);
     assert(promotion.head_blocked == 0);
+    assert(student_three->current_credits == 0);
 
     student_four = add_test_student(&app, "T200000004", 30);
     assert(codeset_add(&student_four->completed_courses, "C003") == 0);
@@ -390,10 +400,10 @@ static void test_enrollment_rules(void)
         assert(student_four->current_credits == 0);
         assert(student_four->timetable[WEEKDAY_WED][2] == NULL);
         assert(student_four->timetable[WEEKDAY_WED][3] == NULL);
-        assert(k006->wait_queue->count == 7);
+        assert(k006->wait_queue->count == 8);
         assert(k006->wait_queue->tail != NULL);
         assert(k006->wait_queue->tail->selection == created);
-        assert(strcmp(k006->wait_queue->tail->queue_id, "H012") == 0);
+        assert(strcmp(k006->wait_queue->tail->queue_id, "H013") == 0);
     }
 
     student_five = add_test_student(&app, "T200000005", 2);
@@ -593,35 +603,63 @@ static void test_waitlist_fifo(void)
     puts("PASS waitlist_fifo");
 }
 
-static void test_waitlist_blocked_head(void)
+static void test_waitlist_switch_section(void)
 {
     AppState app;
     ValidationReport report;
-    Student *student;
+    Student *dropped_student;
+    Student *head_student;
+    Offering *k005;
     Offering *k006;
+    Selection *waiting_record;
+    Selection *head_selection;
     WaitlistPromotionReport promotion;
+    int credits_before;
 
     load_app(&app, &report);
 
+    k005 = offering_list_find(app.offerings, "K005");
     k006 = offering_list_find(app.offerings, "K006");
-    student = student_table_find(&app.students, "2025210001");
+    dropped_student = student_table_find(&app.students, "2025210001");
+    head_student = student_table_find(&app.students, "2025210002");
+    assert(k005 != NULL);
     assert(k006 != NULL);
-    assert(student != NULL);
-    assert(selection_find_by_offering_status(student, k006, SEL_SELECTED) != NULL);
+    assert(dropped_student != NULL);
+    assert(head_student != NULL);
+    assert(selection_find_by_offering_status(dropped_student, k006, SEL_SELECTED) != NULL);
+    assert(selection_find_by_offering_status(head_student, k005, SEL_SELECTED) != NULL);
+    waiting_record = selection_find_by_offering_status(head_student, k006, SEL_WAITLISTED);
+    assert(waiting_record != NULL);
 
-    assert(enrollment_drop(&app, student, k006, &promotion) == ENROLL_DROPPED);
-    assert(promotion.promoted_count == 0);
-    assert(promotion.head_blocked == 1);
-    assert(k006->enrolled_count == 9);
-    assert(k006->wait_queue->count == 6);
-    assert(k006->wait_queue->head != NULL);
+    credits_before = head_student->current_credits;
+    assert(k006->wait_queue->head->selection == waiting_record);
     assert(strcmp(k006->wait_queue->head->queue_id, "H001") == 0);
-    assert(k006->wait_queue->head->selection != NULL);
-    assert(strcmp(k006->wait_queue->head->selection->student->id, "2025210002") == 0);
-    assert(k006->wait_queue->head->selection->status == SEL_WAITLISTED);
+
+    assert(enrollment_drop(&app, dropped_student, k006, &promotion) == ENROLL_DROPPED);
+    assert(promotion.promoted_count == 1);
+    assert(promotion.head_blocked == 0);
+
+    assert(waiting_record->status == SEL_SELECTED);
+    assert(selection_find_by_offering_status(head_student, k005, SEL_SELECTED) == NULL);
+    assert(selection_find_by_offering_status(head_student, k006, SEL_SELECTED) == waiting_record);
+    assert(head_student->current_credits == credits_before);
+    assert(head_student->timetable[WEEKDAY_WED][2] == k006);
+    assert(head_student->timetable[WEEKDAY_WED][3] == k006);
+
+    assert(k005->enrolled_count == 5);
+    assert(k006->enrolled_count == 10);
+    assert(k006->wait_queue->count == 5);
+    assert(k006->wait_queue->head != NULL);
+    assert(strcmp(k006->wait_queue->head->queue_id, "H002") == 0);
+    assert(k006->wait_queue->head->selection->student ==
+           student_table_find(&app.students, "2025210004"));
+
+    head_selection = k006->wait_queue->head->selection;
+    assert(head_selection != NULL);
+    assert(head_selection->status == SEL_WAITLISTED);
 
     app_destroy(&app);
-    puts("PASS waitlist_blocked_head");
+    puts("PASS waitlist_switch_section");
 }
 
 int main(void)
@@ -631,7 +669,7 @@ int main(void)
     test_enrollment_rules();
     test_offering_management();
     test_waitlist_fifo();
-    test_waitlist_blocked_head();
+    test_waitlist_switch_section();
     puts("ALL BUSINESS TESTS PASSED");
     return 0;
 }

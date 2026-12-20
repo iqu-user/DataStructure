@@ -10,7 +10,7 @@
  * 由 fileio_load_all 返回 -1 表示。
  */
 typedef struct {
-    int rule1_conflicts;              /* 同一学生同一学期同一课程的多条记录对数 */
+    int rule1_conflicts;              /* 同一学生同一学期同一课程的多条“已选上”记录对数 */
     int completed_set_mismatches;     /* 已修课程集合与选课明细不一致的学生数 */
     int credit_mismatches;            /* 已修/本学期学分与选课明细不一致的学生数 */
     int offering_count_mismatches;    /* 开课记录已选人数与明细不一致的开课记录数 */
