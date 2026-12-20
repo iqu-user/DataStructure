@@ -25,6 +25,26 @@ int selection_list_append(Student *student, Selection *selection)
     return 0;
 }
 
+int selection_list_remove(Student *student, Selection *selection)
+{
+    Selection **link;
+
+    if (student == NULL || selection == NULL) {
+        return -1;
+    }
+
+    link = &student->selections;
+    while (*link != NULL) {
+        if (*link == selection) {
+            *link = selection->next;
+            selection->next = NULL;
+            return 0;
+        }
+        link = &(*link)->next;
+    }
+    return -1;
+}
+
 void selection_list_destroy(Selection *head)
 {
     while (head != NULL) {

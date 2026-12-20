@@ -44,6 +44,7 @@
 - `Selection.grade`、`Selection.earned_credits` 保存的是历史结果，不因课程信息修改而改变。
 - `Course.prerequisites` 的修改不会让已经选上的课程失效。
 - 课程学分的修改不会修改已完成的选课记录。
+- 第 4 步实现口径：当前学期仍在修的选课，其 `Student.current_credits` 会按课程最新学分重算；这是当前学期学分缓存，不是历史成绩或已获得学分。历史记录本身不改。
 
 ## 4. 当前学期管理规则
 

@@ -234,3 +234,6 @@ ALL FILE IO TESTS PASSED
 - 候补队列 FIFO 入队、退课触发递补；
 - 递补前重新校验资格；
 - 再往后做课表打印、学分统计、推荐和多级菜单。
+
+> 第 4 步已经完成基础数据管理和选课/退课（不含候补递补），见
+> [04-catalog-enrollment.md](04-catalog-enrollment.md)。

@@ -4,6 +4,7 @@
 #include "types.h"
 
 int selection_list_append(Student *student, Selection *selection);
+int selection_list_remove(Student *student, Selection *selection);
 void selection_list_destroy(Selection *head);
 
 Selection *selection_find_by_offering(const Student *student, const Offering *offering);
