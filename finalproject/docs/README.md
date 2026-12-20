@@ -7,6 +7,12 @@
 3. [第 2 步：C 语言链地址法哈希表](02-hash-table.md)
 4. [第 3 步：CSV 导入导出与启动校验](03-csv-io.md)
 5. [第 4 步：基础数据管理与选课/退课](04-catalog-enrollment.md)
-6. [第 5 步：候补队列与开课记录管理](05-waitlist-offering.md)
+6. [第 5 步：候补队列、自动转班与开课记录管理](05-waitlist-offering.md)
+7. [第 6 步：课表、学分统计、推荐与多级菜单](06-query-menu.md)
+8. [第 7 步：最终测试、项目报告与答辩准备](07-tests-defense.md)
 
-每一步的代码都在 `src/`，对应测试在 `tests/`。
+最终报告：[课程设计报告（Word）](course-project-report.docx) ·
+[PDF](course-project-report.pdf) · [Markdown 源稿](course-project-report.md)
+
+每一步的代码都在 `src/`，对应测试在 `tests/`；完整构建与运行方式见
+[项目 README](../README.md)。

@@ -499,7 +499,7 @@ const char *enrollment_result_message(EnrollmentResult result)
     case ENROLL_NOT_CURRENT_TERM:
         return "只能选择或退选当前学期的开课记录";
     case ENROLL_SAME_COURSE:
-        return "本学期已经选过同一门课程的教学班";
+        return "本学期已有同一门课程的教学班记录或候补请求";
     case ENROLL_MISSING_PREREQUISITE:
         return "先修课程尚未修完";
     case ENROLL_TIME_CONFLICT:
