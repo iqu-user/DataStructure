@@ -1,6 +1,8 @@
 # 高校选课管理系统
 
-一个用纯 C11 实现的控制台选课系统，数据保存在 UTF-8 CSV 文件中，当前学期从 `data/config.txt` 读取。项目是数据结构课程设计：核心数据结构和算法手写实现，不依赖数据库或第三方 C 库。
+一个用纯 C11 实现的高校选课系统，提供 **Windows 原生桌面界面**和同功能控制台版。数据保存在 UTF-8 CSV 文件中，当前学期从 `data/config.txt` 读取。项目是数据结构课程设计：核心数据结构和算法手写实现，不依赖数据库或第三方运行库。
+
+![系统概览](docs/images/gui-overview.png)
 
 ## 功能
 
@@ -11,6 +13,7 @@
 - 候补递补前重新校验；已选同课程其他教学班时自动退出原教学班并转班
 - 学生选课记录、候补队列、课程目录、开课列表查询
 - 课表打印、学分统计、可直接选修推荐
+- Windows 桌面界面：侧栏导航、表格、弹窗表单和自动保存
 - 分层控制台菜单、输入校验、未保存修改提醒、手动/退出保存
 - 启动数据校验、CSV 六文件保存与加载往返
 
@@ -20,20 +23,32 @@
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+.\course_system_gui.exe
+```
+
+`build.ps1` 同时生成桌面版 `course_system_gui.exe` 和控制台版 `course_system.exe`。
+桌面版直接双击运行，默认读取可执行文件同目录下的 `data` 文件夹。若要运行控制台版：
+
+```powershell
 .\course_system.exe data
 ```
 
-如果当前 PowerShell 的执行策略允许，也可以直接运行 `.\build.ps1`。还可以手动编译：
+如果当前 PowerShell 的执行策略允许，也可以直接运行 `.\build.ps1`。手动编译命令、界面截图和
+交互说明见 [docs/08-desktop-gui.md](docs/08-desktop-gui.md)。控制台版默认读取当前目录的
+`data`，也可以传入其它数据目录，例如 `.\course_system.exe path\to\data`；控制台版退出时会询问是否保存。
 
-```powershell
-$src = Get-ChildItem .\src\*.c | ForEach-Object { $_.FullName }
-gcc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -Isrc @src -o course_system.exe
-.\course_system.exe
-```
+## 桌面界面
 
-程序默认读取当前目录下的 `data`；也可以传入另一个数据目录，例如 `.\course_system.exe path\to\data`。程序启动时只读入内存，修改后按菜单提示保存；退出时如有未保存修改会确认。
+桌面版使用 Win32 API 和 Common Controls 实现，界面固定大小、左侧导航、右侧表格或查询结果：
 
-### 菜单结构
+- **概览**：当前学期、学生/课程/教学班/候补数量和校验提示；
+- **学生管理 / 课程管理 / 教学班管理**：列表、增删改、弹窗表单、自动保存；
+- **选课 / 退课**：选择学生后从教学班列表选课、候补、退课、查看候补队列；
+- **查询 / 推荐**：课表、学分统计、推荐课程、选课记录。
+
+每次修改成功后自动保存 CSV，右上角“保存数据”可手动再次保存。
+
+### 控制台版菜单（备用）
 
 ```text
 主菜单
@@ -65,8 +80,9 @@ test_business       数据管理、选课、退课、候补、转班
 test_query          查询与推荐条件
 ```
 
-`test_hash_table`、`test_fileio`、`test_business`、`test_query` 全部通过。还在 `$env:TEMP`
-的数据副本上完成过脚本化菜单冒烟测试，不会修改仓库里的 `data/`。
+`test_hash_table`、`test_fileio`、`test_business`、`test_query` 全部通过。还在
+`$env:TEMP` 的数据副本上完成了桌面界面实测：新增学生、打开新增教学班表单、选课和
+课表查询均成功；控制台版也通过了脚本化菜单冒烟测试。测试不会修改仓库里的 `data/`。
 
 ## 项目结构
 
@@ -76,7 +92,9 @@ finalproject/
 ├─ tests/              C 测试和测试说明
 ├─ data/               运行数据（original/ 为原始备份）
 ├─ docs/               分步设计文档、最终报告、答辩材料
-├─ build.ps1           构建脚本
+├─ build.ps1           同时构建桌面版和控制台版
+├─ course_system_gui.exe  桌面版（构建输出）
+├─ course_system.exe      控制台版（构建输出）
 └─ README.md
 ```
 
@@ -92,19 +110,22 @@ finalproject/
 | `catalog.*` | 学生/课程/开课记录业务管理、删除保护 |
 | `enrollment.*` | 选课、退课、候补入队、递补、自动转班 |
 | `query.*` | 课表、学分统计、推荐和列表打印 |
-| `ui.*` / `main.c` | 多级菜单和程序入口 |
+| `ui.*` / `main.c` | 控制台多级菜单和入口 |
+| `gui.c` | Win32 桌面界面：窗口、导航、列表、弹窗表单、查询输出 |
 
 ## 文档
 
 - [文档索引](docs/README.md)
 - [分步实现文档](docs/README.md)：从数据结构、哈希表、CSV、选课、候补到菜单
-- [课程设计报告（Word）](docs/course-project-report.docx)
-- [课程设计报告（PDF）](docs/course-project-report.pdf)
+- [第 8 步：Windows 桌面图形界面](docs/08-desktop-gui.md)（含截图、运行和实测记录）
+- [课程设计报告（Word，含附录 C 桌面界面增补）](docs/course-project-report.docx)
+- [课程设计报告（PDF，含附录 C 桌面界面增补）](docs/course-project-report.pdf)
 - [测试与答辩材料](docs/07-tests-defense.md)
 
 ## 已知限制
 
 - 尚未提供学生主动取消候补的菜单。
+- 桌面界面为固定大小窗口，没有高 DPI 动态缩放。
 - 课程扩容或自动转班释放出的空位不会立即触发递补，只在下一次退课时触发。
 - 3 条原始重复选课记录需要人工处理，系统不自动决定删除哪一条。
 - 控制台输入不支持撤销/重做，也不保存操作历史。

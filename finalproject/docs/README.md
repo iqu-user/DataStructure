@@ -10,8 +10,9 @@
 6. [第 5 步：候补队列、自动转班与开课记录管理](05-waitlist-offering.md)
 7. [第 6 步：课表、学分统计、推荐与多级菜单](06-query-menu.md)
 8. [第 7 步：最终测试、项目报告与答辩准备](07-tests-defense.md)
+9. [第 8 步：Windows 桌面图形界面](08-desktop-gui.md)
 
-最终报告：[课程设计报告（Word）](course-project-report.docx) ·
+最终报告（含附录 C 桌面界面增补）：[课程设计报告（Word）](course-project-report.docx) ·
 [PDF](course-project-report.pdf) · [Markdown 源稿](course-project-report.md)
 
 每一步的代码都在 `src/`，对应测试在 `tests/`；完整构建与运行方式见
