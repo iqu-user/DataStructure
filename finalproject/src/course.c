@@ -157,3 +157,22 @@ Course *course_table_remove(CourseTable *table, const char *code)
     }
     return NULL;
 }
+
+void course_table_for_each(const CourseTable *table,
+                           void (*visit)(Course *, void *),
+                           void *context)
+{
+    int i;
+
+    if (table == NULL || table->buckets == NULL || visit == NULL) {
+        return;
+    }
+
+    for (i = 0; i < table->capacity; ++i) {
+        Course *current = table->buckets[i];
+        while (current != NULL) {
+            visit(current, context);
+            current = current->hash_next;
+        }
+    }
+}

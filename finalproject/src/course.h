@@ -20,4 +20,9 @@ Course *course_table_find(const CourseTable *table, const char *code);
 TableResult course_table_insert(CourseTable *table, Course *course);
 Course *course_table_remove(CourseTable *table, const char *code);
 
+/* 按桶顺序遍历所有课程；遍历过程中不要删除节点。 */
+void course_table_for_each(const CourseTable *table,
+                           void (*visit)(Course *, void *),
+                           void *context);
+
 #endif /* COURSE_SYSTEM_COURSE_H */

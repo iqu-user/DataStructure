@@ -12,6 +12,7 @@
 - 原始数据备份：`data/original/`
 - 确定版业务规则：[business-rules.md](business-rules.md)
 - 第 2 步（哈希表）：[02-hash-table.md](02-hash-table.md)
+- 第 3 步（CSV 导入导出与校验）：[03-csv-io.md](03-csv-io.md)
 
 ---
 

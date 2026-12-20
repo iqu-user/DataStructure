@@ -14,3 +14,4 @@ finalproject/**/*.exe
 finalproject/**/*.o
 finalproject/**/*.obj
 finalproject/**/*.out
+finalproject/tests/_tmp*

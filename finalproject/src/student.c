@@ -163,3 +163,22 @@ Student *student_table_remove(StudentTable *table, const char *id)
     }
     return NULL;
 }
+
+void student_table_for_each(const StudentTable *table,
+                            void (*visit)(Student *, void *),
+                            void *context)
+{
+    int i;
+
+    if (table == NULL || table->buckets == NULL || visit == NULL) {
+        return;
+    }
+
+    for (i = 0; i < table->capacity; ++i) {
+        Student *current = table->buckets[i];
+        while (current != NULL) {
+            visit(current, context);
+            current = current->hash_next;
+        }
+    }
+}
