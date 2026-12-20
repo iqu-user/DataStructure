@@ -10,6 +10,7 @@ typedef enum {
     CATALOG_ERR_DUPLICATE,
     CATALOG_ERR_NOT_FOUND,
     CATALOG_ERR_IN_USE,
+    CATALOG_ERR_CONFLICT,
     CATALOG_ERR_NO_MEMORY
 } CatalogResult;
 
@@ -33,6 +34,17 @@ CatalogResult catalog_student_delete(AppState *app, const char *id);
 CatalogResult catalog_course_add(AppState *app, const Course *input);
 CatalogResult catalog_course_update(AppState *app, const char *code, const Course *input);
 CatalogResult catalog_course_delete(AppState *app, const char *code);
+
+/*
+ * 开课记录管理。
+ *
+ * 新增/修改时课程号（Course *）和开课学期不可变；可修改容量、上课星期、
+ * 起止节次和授课教师。减少容量不能低于已选人数；修改上课时间不能造成
+ * 当前学期已选学生出现时间冲突。
+ */
+CatalogResult catalog_offering_add(AppState *app, const Offering *input);
+CatalogResult catalog_offering_update(AppState *app, const char *id, const Offering *input);
+CatalogResult catalog_offering_delete(AppState *app, const char *id);
 
 const char *catalog_result_message(CatalogResult result);
 

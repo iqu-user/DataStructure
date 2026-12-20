@@ -7,6 +7,7 @@
 #include "course.h"
 #include "offering.h"
 #include "student.h"
+#include "waitlist.h"
 
 static int copy_checked(char *destination, size_t destination_size, const char *source)
 {
@@ -363,6 +364,245 @@ CatalogResult catalog_course_delete(AppState *app, const char *code)
     return CATALOG_OK;
 }
 
+static int course_belongs_to_app(const AppState *app, const Course *course)
+{
+    return app != NULL && course != NULL &&
+           course_table_find(&app->courses, course->code) == course;
+}
+
+static int offering_values_valid(const Offering *input)
+{
+    if (input == NULL || input->capacity <= 0 ||
+        (int)input->weekday < 0 || (int)input->weekday >= WEEK_DAYS ||
+        input->start_period < 1 || input->end_period < input->start_period ||
+        input->end_period > CLASS_PERIODS) {
+        return 0;
+    }
+    return 1;
+}
+
+static int student_has_selected_offering(const Student *student, const Offering *offering)
+{
+    const Selection *selection;
+
+    for (selection = student->selections; selection != NULL; selection = selection->next) {
+        if (selection->status == SEL_SELECTED && selection->offering == offering) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+typedef struct {
+    const Offering *offering;
+    int weekday;
+    int start_period;
+    int end_period;
+    int conflict;
+} OfferingTimeCheckContext;
+
+static void check_offering_time_conflict(Student *student, void *context)
+{
+    OfferingTimeCheckContext *ctx = (OfferingTimeCheckContext *)context;
+    int period;
+
+    if (!student_has_selected_offering(student, ctx->offering)) {
+        return;
+    }
+
+    for (period = ctx->start_period; period <= ctx->end_period; ++period) {
+        const Offering *existing = student->timetable[ctx->weekday][period - 1];
+        if (existing != NULL && existing != ctx->offering) {
+            ctx->conflict = 1;
+            return;
+        }
+    }
+}
+
+static void apply_offering_time(Student *student, void *context)
+{
+    Offering *offering = (Offering *)context;
+    int day;
+    int period;
+
+    if (!student_has_selected_offering(student, offering)) {
+        return;
+    }
+
+    for (day = 0; day < WEEK_DAYS; ++day) {
+        for (period = 0; period < CLASS_PERIODS; ++period) {
+            if (student->timetable[day][period] == offering) {
+                student->timetable[day][period] = NULL;
+            }
+        }
+    }
+
+    for (period = offering->start_period; period <= offering->end_period; ++period) {
+        student->timetable[offering->weekday][period - 1] = offering;
+    }
+}
+
+typedef struct {
+    const Offering *offering;
+    int found;
+} OfferingReferenceContext;
+
+static void check_offering_reference(Student *student, void *context)
+{
+    OfferingReferenceContext *ctx = (OfferingReferenceContext *)context;
+    const Selection *selection;
+
+    for (selection = student->selections; selection != NULL; selection = selection->next) {
+        if (selection->offering == ctx->offering) {
+            ctx->found = 1;
+            return;
+        }
+    }
+}
+
+CatalogResult catalog_offering_add(AppState *app, const Offering *input)
+{
+    char id[OFFERING_ID_LEN];
+    char teacher[TEACHER_NAME_LEN];
+    char term[TERM_LEN];
+    Offering *offering;
+    WaitQueue *queue;
+
+    if (app == NULL || input == NULL || !course_belongs_to_app(app, input->course) ||
+        !offering_values_valid(input) ||
+        !copy_checked(id, sizeof(id), input->id) ||
+        !copy_checked(teacher, sizeof(teacher), input->teacher) ||
+        !copy_checked(term, sizeof(term), input->term)) {
+        return CATALOG_ERR_INVALID;
+    }
+
+    if (offering_list_find(app->offerings, id) != NULL) {
+        return CATALOG_ERR_DUPLICATE;
+    }
+
+    queue = wait_queue_create();
+    if (queue == NULL) {
+        return CATALOG_ERR_NO_MEMORY;
+    }
+
+    offering = calloc(1, sizeof(*offering));
+    if (offering == NULL) {
+        wait_queue_destroy(queue);
+        return CATALOG_ERR_NO_MEMORY;
+    }
+
+    strcpy(offering->id, id);
+    offering->course = input->course;
+    offering->capacity = input->capacity;
+    offering->weekday = input->weekday;
+    offering->start_period = input->start_period;
+    offering->end_period = input->end_period;
+    offering->enrolled_count = 0;
+    strcpy(offering->teacher, teacher);
+    strcpy(offering->term, term);
+    offering->wait_queue = queue;
+
+    if (offering_list_append(&app->offerings, offering) != 0) {
+        wait_queue_destroy(queue);
+        free(offering);
+        return CATALOG_ERR_INVALID;
+    }
+
+    return CATALOG_OK;
+}
+
+CatalogResult catalog_offering_update(AppState *app, const char *id, const Offering *input)
+{
+    Offering *offering;
+    char teacher[TEACHER_NAME_LEN];
+    char term[TERM_LEN];
+    int time_changed;
+
+    if (app == NULL || id == NULL || input == NULL ||
+        !copy_checked(teacher, sizeof(teacher), input->teacher) ||
+        !copy_checked(term, sizeof(term), input->term) ||
+        !offering_values_valid(input)) {
+        return CATALOG_ERR_INVALID;
+    }
+
+    offering = offering_list_find(app->offerings, id);
+    if (offering == NULL) {
+        return CATALOG_ERR_NOT_FOUND;
+    }
+
+    if (input->course != offering->course || strcmp(term, offering->term) != 0) {
+        return CATALOG_ERR_INVALID;
+    }
+
+    if (input->capacity < offering->enrolled_count) {
+        return CATALOG_ERR_CONFLICT;
+    }
+
+    time_changed = (offering->weekday != input->weekday ||
+                    offering->start_period != input->start_period ||
+                    offering->end_period != input->end_period);
+
+    if (time_changed && strcmp(offering->term, app->current_term) == 0) {
+        OfferingTimeCheckContext ctx;
+        ctx.offering = offering;
+        ctx.weekday = (int)input->weekday;
+        ctx.start_period = input->start_period;
+        ctx.end_period = input->end_period;
+        ctx.conflict = 0;
+        student_table_for_each(&app->students, check_offering_time_conflict, &ctx);
+        if (ctx.conflict) {
+            return CATALOG_ERR_CONFLICT;
+        }
+    }
+
+    offering->capacity = input->capacity;
+    offering->weekday = input->weekday;
+    offering->start_period = input->start_period;
+    offering->end_period = input->end_period;
+    strcpy(offering->teacher, teacher);
+
+    if (time_changed && strcmp(offering->term, app->current_term) == 0) {
+        student_table_for_each(&app->students, apply_offering_time, offering);
+    }
+
+    return CATALOG_OK;
+}
+
+CatalogResult catalog_offering_delete(AppState *app, const char *id)
+{
+    Offering *offering;
+    OfferingReferenceContext ctx;
+
+    if (app == NULL || id == NULL) {
+        return CATALOG_ERR_INVALID;
+    }
+
+    offering = offering_list_find(app->offerings, id);
+    if (offering == NULL) {
+        return CATALOG_ERR_NOT_FOUND;
+    }
+
+    if (offering->wait_queue != NULL && offering->wait_queue->count > 0) {
+        return CATALOG_ERR_IN_USE;
+    }
+
+    ctx.offering = offering;
+    ctx.found = 0;
+    student_table_for_each(&app->students, check_offering_reference, &ctx);
+    if (ctx.found) {
+        return CATALOG_ERR_IN_USE;
+    }
+
+    offering = offering_list_remove(&app->offerings, id);
+    if (offering == NULL) {
+        return CATALOG_ERR_NOT_FOUND;
+    }
+
+    wait_queue_destroy(offering->wait_queue);
+    free(offering);
+    return CATALOG_OK;
+}
+
 const char *catalog_result_message(CatalogResult result)
 {
     switch (result) {
@@ -376,6 +616,8 @@ const char *catalog_result_message(CatalogResult result)
         return "记录不存在";
     case CATALOG_ERR_IN_USE:
         return "存在关联记录，不能删除";
+    case CATALOG_ERR_CONFLICT:
+        return "操作与现有选课记录冲突";
     case CATALOG_ERR_NO_MEMORY:
         return "内存不足";
     default:

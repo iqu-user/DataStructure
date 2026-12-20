@@ -6,6 +6,11 @@
 - 本步合并范围：基础数据管理 + 选课/退课
 - 相关规则：[business-rules.md](business-rules.md)
 
+> 第 5 步更新：满员现在会进入候补并返回 `ENROLL_WAITLISTED`，不再返回
+> `ENROLL_FULL`；`enrollment_drop` 增加了候补递补报告参数并会自动递补。
+> 下面保留第 4 步当时的实现说明，最新行为见
+> [05-waitlist-offering.md](05-waitlist-offering.md)。
+
 ## 1. 本步完成的工作
 
 | 文件 | 职责 |

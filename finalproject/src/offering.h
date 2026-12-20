@@ -4,6 +4,7 @@
 #include "types.h"
 
 Offering *offering_list_find(const Offering *head, const char *id);
+Offering *offering_list_remove(Offering **head, const char *id);
 int offering_list_append(Offering **head, Offering *offering);
 int offering_list_count(const Offering *head);
 

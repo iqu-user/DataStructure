@@ -10,6 +10,7 @@
 #include "offering.h"
 #include "selection.h"
 #include "student.h"
+#include "waitlist.h"
 
 static int belongs_to_app(const AppState *app, const Student *student, const Offering *offering)
 {
@@ -35,11 +36,15 @@ static int belongs_to_app(const AppState *app, const Student *student, const Off
 
 static int student_has_current_course(const Student *student,
                                       const char *current_term,
-                                      const char *course_code)
+                                      const char *course_code,
+                                      const Selection *ignore)
 {
     const Selection *selection;
 
     for (selection = student->selections; selection != NULL; selection = selection->next) {
+        if (selection == ignore) {
+            continue;
+        }
         if (selection->offering == NULL || selection->offering->course == NULL) {
             continue;
         }
@@ -111,6 +116,21 @@ static int format_selection_id(const AppState *app, char *buffer, size_t buffer_
     return 0;
 }
 
+static int format_waitlist_id(const AppState *app, char *buffer, size_t buffer_size)
+{
+    int written;
+
+    if (app == NULL || buffer == NULL || buffer_size == 0 || app->next_waitlist_no < 0) {
+        return -1;
+    }
+
+    written = snprintf(buffer, buffer_size, "H%03d", app->next_waitlist_no);
+    if (written < 0 || (size_t)written >= buffer_size) {
+        return -1;
+    }
+    return 0;
+}
+
 static int format_current_time(char *buffer, size_t buffer_size)
 {
     time_t now = time(NULL);
@@ -130,6 +150,71 @@ static int format_current_time(char *buffer, size_t buffer_size)
     return 0;
 }
 
+static int candidate_can_be_promoted(const AppState *app,
+                                     const Offering *offering,
+                                     const Selection *candidate)
+{
+    Student *student;
+
+    if (candidate == NULL || candidate->offering != offering ||
+        candidate->status != SEL_WAITLISTED || candidate->student == NULL) {
+        return 0;
+    }
+
+    student = candidate->student;
+    if (!belongs_to_app(app, student, offering)) {
+        return 0;
+    }
+
+    if (student_has_current_course(student, app->current_term,
+                                   offering->course->code, candidate)) {
+        return 0;
+    }
+    if (!prerequisites_satisfied(student, offering->course)) {
+        return 0;
+    }
+    if (has_time_conflict(student, offering)) {
+        return 0;
+    }
+    if (student->current_credits + offering->course->credits > student->max_credits) {
+        return 0;
+    }
+    return 1;
+}
+
+static void promote_waitlisted(AppState *app,
+                               Offering *offering,
+                               WaitlistPromotionReport *report)
+{
+    WaitQueue *queue = offering->wait_queue;
+
+    if (queue == NULL) {
+        return;
+    }
+
+    while (queue->head != NULL && offering->enrolled_count < offering->capacity) {
+        WaitNode *head = queue->head;
+        Selection *candidate = head->selection;
+
+        if (!candidate_can_be_promoted(app, offering, candidate)) {
+            report->head_blocked = 1;
+            break;
+        }
+
+        head = waitlist_dequeue(queue);
+        if (head == NULL) {
+            break;
+        }
+        free(head);
+
+        candidate->status = SEL_SELECTED;
+        candidate->student->current_credits += offering->course->credits;
+        add_to_timetable(candidate->student, offering);
+        ++offering->enrolled_count;
+        ++report->promoted_count;
+    }
+}
+
 EnrollmentResult enrollment_select(AppState *app,
                                    Student *student,
                                    Offering *offering,
@@ -138,6 +223,8 @@ EnrollmentResult enrollment_select(AppState *app,
     Selection *selection;
     char record_id[RECORD_ID_LEN];
     char select_time[TIME_STR_LEN];
+    char waitlist_id[QUEUE_ID_LEN];
+    WaitQueue *queue;
     Course *course;
 
     if (out_selection != NULL) {
@@ -154,7 +241,7 @@ EnrollmentResult enrollment_select(AppState *app,
 
     course = offering->course;
 
-    if (student_has_current_course(student, app->current_term, course->code)) {
+    if (student_has_current_course(student, app->current_term, course->code, NULL)) {
         return ENROLL_SAME_COURSE;
     }
 
@@ -170,13 +257,49 @@ EnrollmentResult enrollment_select(AppState *app,
         return ENROLL_CREDIT_LIMIT;
     }
 
-    if (offering->enrolled_count >= offering->capacity) {
-        return ENROLL_FULL;
-    }
-
     if (format_selection_id(app, record_id, sizeof(record_id)) != 0 ||
         format_current_time(select_time, sizeof(select_time)) != 0) {
         return ENROLL_INVALID;
+    }
+
+    if (offering->enrolled_count >= offering->capacity) {
+        queue = offering->wait_queue;
+        if (queue == NULL ||
+            format_waitlist_id(app, waitlist_id, sizeof(waitlist_id)) != 0) {
+            return ENROLL_INVALID;
+        }
+
+        selection = calloc(1, sizeof(*selection));
+        if (selection == NULL) {
+            return ENROLL_NO_MEMORY;
+        }
+
+        strcpy(selection->record_id, record_id);
+        selection->student = student;
+        selection->offering = offering;
+        strcpy(selection->select_time, select_time);
+        selection->status = SEL_WAITLISTED;
+        selection->grade = -1;
+        selection->earned_credits = 0;
+
+        if (selection_list_append(student, selection) != 0) {
+            free(selection);
+            return ENROLL_INVALID;
+        }
+
+        if (waitlist_enqueue(queue, waitlist_id, select_time, selection) == NULL) {
+            selection_list_remove(student, selection);
+            free(selection);
+            return ENROLL_NO_MEMORY;
+        }
+
+        ++app->next_selection_no;
+        ++app->next_waitlist_no;
+
+        if (out_selection != NULL) {
+            *out_selection = selection;
+        }
+        return ENROLL_WAITLISTED;
     }
 
     selection = calloc(1, sizeof(*selection));
@@ -208,10 +331,21 @@ EnrollmentResult enrollment_select(AppState *app,
     return ENROLL_SELECTED;
 }
 
-EnrollmentResult enrollment_drop(AppState *app, Student *student, Offering *offering)
+EnrollmentResult enrollment_drop(AppState *app,
+                                 Student *student,
+                                 Offering *offering,
+                                 WaitlistPromotionReport *out_promotion)
 {
     Selection *selection;
     Course *course;
+    WaitlistPromotionReport promotion;
+
+    promotion.promoted_count = 0;
+    promotion.head_blocked = 0;
+
+    if (out_promotion != NULL) {
+        *out_promotion = promotion;
+    }
 
     if (!belongs_to_app(app, student, offering)) {
         return ENROLL_INVALID;
@@ -240,6 +374,11 @@ EnrollmentResult enrollment_drop(AppState *app, Student *student, Offering *offe
     --offering->enrolled_count;
     free(selection);
 
+    promote_waitlisted(app, offering, &promotion);
+    if (out_promotion != NULL) {
+        *out_promotion = promotion;
+    }
+
     return ENROLL_DROPPED;
 }
 
@@ -248,10 +387,10 @@ const char *enrollment_result_message(EnrollmentResult result)
     switch (result) {
     case ENROLL_SELECTED:
         return "选课成功";
+    case ENROLL_WAITLISTED:
+        return "课程已满，已加入候补队列";
     case ENROLL_DROPPED:
         return "退课成功";
-    case ENROLL_FULL:
-        return "课程容量已满";
     case ENROLL_INVALID:
         return "参数无效或数据状态异常";
     case ENROLL_NOT_CURRENT_TERM:

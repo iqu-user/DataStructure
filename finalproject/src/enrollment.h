@@ -6,8 +6,8 @@
 
 typedef enum {
     ENROLL_SELECTED = 0,
+    ENROLL_WAITLISTED,
     ENROLL_DROPPED,
-    ENROLL_FULL,
     ENROLL_INVALID,
     ENROLL_NOT_CURRENT_TERM,
     ENROLL_SAME_COURSE,
@@ -18,11 +18,18 @@ typedef enum {
     ENROLL_NO_MEMORY
 } EnrollmentResult;
 
+/* 一次退课触发的候补递补结果，供后续菜单层展示。 */
+typedef struct {
+    int promoted_count;  /* 本次递补成功的人数 */
+    int head_blocked;    /* 1 表示队首存在，但重新校验不合格，队列保持不变 */
+} WaitlistPromotionReport;
+
 /*
  * 选课入口。
  *
- * 当前步骤只处理已有空位的教学班；容量已满时返回 ENROLL_FULL，
- * 候选队列（Waitlist）的入队和自动递补在下一步接入。
+ * 资格校验全部通过后：
+ *   - 有空位 -> 状态为已选上，返回 ENROLL_SELECTED；
+ *   - 已满员 -> 建立候补中记录并加入 FIFO 队列，返回 ENROLL_WAITLISTED。
  */
 EnrollmentResult enrollment_select(AppState *app,
                                    Student *student,
@@ -31,11 +38,13 @@ EnrollmentResult enrollment_select(AppState *app,
 
 /*
  * 退课入口。只允许退当前学期状态为“已选上”的记录。
- * 退课后释放容量；下一步会在这里接入候补队列的自动递补。
+ * 退课后会尝试从该教学班的 FIFO 队列递补；递补前重新校验资格。
+ * 递补结果（成功人数、队首是否被阻塞）通过 out_promotion 返回。
  */
 EnrollmentResult enrollment_drop(AppState *app,
                                  Student *student,
-                                 Offering *offering);
+                                 Offering *offering,
+                                 WaitlistPromotionReport *out_promotion);
 
 const char *enrollment_result_message(EnrollmentResult result);
 

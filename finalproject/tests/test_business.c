@@ -83,6 +83,22 @@ static Offering *add_test_offering(AppState *app, const char *id, const char *co
     return offering;
 }
 
+static void fill_offering_input(AppState *app, Offering *input, const char *id,
+                                const char *course_code, Weekday weekday,
+                                int start_period, int end_period, int capacity)
+{
+    memset(input, 0, sizeof(*input));
+    snprintf(input->id, sizeof(input->id), "%s", id);
+    input->course = course_table_find(&app->courses, course_code);
+    assert(input->course != NULL);
+    input->capacity = capacity;
+    input->weekday = weekday;
+    input->start_period = start_period;
+    input->end_period = end_period;
+    snprintf(input->teacher, sizeof(input->teacher), "%s", "测试教师");
+    snprintf(input->term, sizeof(input->term), "%s", app->current_term);
+}
+
 static Selection *find_selection_by_course_status(const Student *student,
                                                   const char *course_code,
                                                   SelectionStatus status)
@@ -301,8 +317,8 @@ static void test_enrollment_rules(void)
     Offering *k101;
     Offering *test_offering;
     Selection *created;
-    Selection sentinel;
     EnrollmentResult result;
+    WaitlistPromotionReport promotion;
 
     load_app(&app, &report);
 
@@ -332,14 +348,17 @@ static void test_enrollment_rules(void)
     assert(student->timetable[WEEKDAY_MON][1] == k001);
     assert(k001->enrolled_count == 7);
 
-    assert(enrollment_drop(&app, student, k001) == ENROLL_DROPPED);
+    memset(&promotion, 0, sizeof(promotion));
+    assert(enrollment_drop(&app, student, k001, &promotion) == ENROLL_DROPPED);
+    assert(promotion.promoted_count == 0);
+    assert(promotion.head_blocked == 0);
     assert(student->current_credits == 0);
     assert(student->timetable[WEEKDAY_MON][0] == NULL);
     assert(student->timetable[WEEKDAY_MON][1] == NULL);
     assert(k001->enrolled_count == 6);
     assert(selection_find_by_offering_status(student, k001, SEL_SELECTED) == NULL);
     assert(app.next_selection_no == 407);
-    assert(enrollment_drop(&app, student, k001) == ENROLL_NOT_ENROLLED);
+    assert(enrollment_drop(&app, student, k001, &promotion) == ENROLL_NOT_ENROLLED);
 
     student_two = add_test_student(&app, "T200000002", 30);
     assert(enrollment_select(&app, student_two, k005, NULL) == ENROLL_MISSING_PREREQUISITE);
@@ -350,19 +369,31 @@ static void test_enrollment_rules(void)
     assert(enrollment_select(&app, student_three, k006, NULL) == ENROLL_SAME_COURSE);
     assert(student_three->current_credits == 4);
     assert(k006->wait_queue->count == 6);
-    assert(enrollment_drop(&app, student_three, k005) == ENROLL_DROPPED);
+    assert(enrollment_drop(&app, student_three, k005, &promotion) == ENROLL_DROPPED);
+    assert(promotion.promoted_count == 0);
+    assert(promotion.head_blocked == 0);
 
     student_four = add_test_student(&app, "T200000004", 30);
     assert(codeset_add(&student_four->completed_courses, "C003") == 0);
     {
-        int before = app.next_selection_no;
-        memset(&sentinel, 0, sizeof(sentinel));
-        created = &sentinel;
-        assert(enrollment_select(&app, student_four, k006, &created) == ENROLL_FULL);
-        assert(created == NULL);
-        assert(app.next_selection_no == before);
-        assert(student_four->selections == NULL);
-        assert(k006->wait_queue->count == 6);
+        int before_selection = app.next_selection_no;
+        int before_waitlist = app.next_waitlist_no;
+        created = NULL;
+        assert(enrollment_select(&app, student_four, k006, &created) == ENROLL_WAITLISTED);
+        assert(created != NULL);
+        assert(created->status == SEL_WAITLISTED);
+        assert(created->offering == k006);
+        assert(created->student == student_four);
+        assert(app.next_selection_no == before_selection + 1);
+        assert(app.next_waitlist_no == before_waitlist + 1);
+        assert(student_four->selections == created);
+        assert(student_four->current_credits == 0);
+        assert(student_four->timetable[WEEKDAY_WED][2] == NULL);
+        assert(student_four->timetable[WEEKDAY_WED][3] == NULL);
+        assert(k006->wait_queue->count == 7);
+        assert(k006->wait_queue->tail != NULL);
+        assert(k006->wait_queue->tail->selection == created);
+        assert(strcmp(k006->wait_queue->tail->queue_id, "H012") == 0);
     }
 
     student_five = add_test_student(&app, "T200000005", 2);
@@ -383,11 +414,224 @@ static void test_enrollment_rules(void)
     puts("PASS enrollment_rules");
 }
 
+static void test_offering_management(void)
+{
+    AppState app;
+    ValidationReport report;
+    Offering input;
+    Offering update;
+    Offering bad;
+    Offering *k910;
+    Offering *k002;
+    Offering *k006;
+    Student *one;
+    Student *two;
+    WaitlistPromotionReport promotion;
+
+    load_app(&app, &report);
+
+    fill_offering_input(&app, &input, "K910", "C001", WEEKDAY_SAT, 1, 2, 2);
+    assert(catalog_offering_add(&app, &input) == CATALOG_OK);
+    k910 = offering_list_find(app.offerings, "K910");
+    assert(k910 != NULL);
+    assert(k910->course == course_table_find(&app.courses, "C001"));
+    assert(k910->capacity == 2);
+    assert(k910->enrolled_count == 0);
+    assert(k910->wait_queue != NULL);
+    assert(k910->wait_queue->count == 0);
+    assert(catalog_offering_add(&app, &input) == CATALOG_ERR_DUPLICATE);
+
+    fill_offering_input(&app, &input, "K911", "C001", WEEKDAY_SAT, 1, 2, 0);
+    assert(catalog_offering_add(&app, &input) == CATALOG_ERR_INVALID);
+
+    update = *k910;
+    snprintf(update.term, sizeof(update.term), "%s", "2027-2028-1");
+    assert(catalog_offering_update(&app, "K910", &update) == CATALOG_ERR_INVALID);
+
+    update = *k910;
+    update.course = course_table_find(&app.courses, "C002");
+    assert(catalog_offering_update(&app, "K910", &update) == CATALOG_ERR_INVALID);
+
+    one = add_test_student(&app, "T400000001", 30);
+    two = add_test_student(&app, "T400000002", 30);
+    assert(enrollment_select(&app, one, k910, NULL) == ENROLL_SELECTED);
+    assert(enrollment_select(&app, two, k910, NULL) == ENROLL_SELECTED);
+    assert(k910->enrolled_count == 2);
+
+    k002 = offering_list_find(app.offerings, "K002");
+    assert(k002 != NULL);
+    assert(enrollment_select(&app, one, k002, NULL) == ENROLL_SELECTED);
+
+    update = *k910;
+    update.capacity = 1;
+    assert(catalog_offering_update(&app, "K910", &update) == CATALOG_ERR_CONFLICT);
+
+    update = *k910;
+    update.weekday = WEEKDAY_MON;
+    update.start_period = 3;
+    update.end_period = 4;
+    assert(catalog_offering_update(&app, "K910", &update) == CATALOG_ERR_CONFLICT);
+    assert(k910->weekday == WEEKDAY_SAT);
+    assert(one->timetable[WEEKDAY_SAT][0] == k910);
+    assert(one->timetable[WEEKDAY_MON][2] == k002);
+    assert(one->timetable[WEEKDAY_MON][3] == k002);
+
+    update = *k910;
+    update.weekday = WEEKDAY_FRI;
+    update.start_period = 5;
+    update.end_period = 6;
+    assert(catalog_offering_update(&app, "K910", &update) == CATALOG_OK);
+    assert(k910->weekday == WEEKDAY_FRI);
+    assert(k910->start_period == 5);
+    assert(one->timetable[WEEKDAY_SAT][0] == NULL);
+    assert(one->timetable[WEEKDAY_SAT][1] == NULL);
+    assert(one->timetable[WEEKDAY_FRI][4] == k910);
+    assert(two->timetable[WEEKDAY_FRI][4] == k910);
+    assert(one->timetable[WEEKDAY_MON][2] == k002);
+
+    assert(catalog_offering_delete(&app, "K910") == CATALOG_ERR_IN_USE);
+    k006 = offering_list_find(app.offerings, "K006");
+    assert(k006 != NULL);
+    assert(catalog_offering_delete(&app, "K006") == CATALOG_ERR_IN_USE);
+
+    assert(enrollment_drop(&app, one, k910, &promotion) == ENROLL_DROPPED);
+    assert(enrollment_drop(&app, two, k910, &promotion) == ENROLL_DROPPED);
+    assert(k910->enrolled_count == 0);
+    assert(catalog_offering_delete(&app, "K910") == CATALOG_OK);
+    assert(offering_list_find(app.offerings, "K910") == NULL);
+    assert(catalog_offering_delete(&app, "K910") == CATALOG_ERR_NOT_FOUND);
+
+    memset(&bad, 0, sizeof(bad));
+    snprintf(bad.id, sizeof(bad.id), "%s", "K912");
+    snprintf(bad.teacher, sizeof(bad.teacher), "%s", "测试教师");
+    snprintf(bad.term, sizeof(bad.term), "%s", app.current_term);
+    bad.capacity = 1;
+    bad.weekday = WEEKDAY_SAT;
+    bad.start_period = 1;
+    bad.end_period = 2;
+    bad.course = NULL;
+    assert(catalog_offering_add(&app, &bad) == CATALOG_ERR_INVALID);
+
+    app_destroy(&app);
+    puts("PASS offering_management");
+}
+
+static void test_waitlist_fifo(void)
+{
+    AppState app;
+    ValidationReport report;
+    Offering input;
+    Offering *k920;
+    Student *a;
+    Student *b;
+    Student *c;
+    Selection *selection_a = NULL;
+    Selection *selection_b = NULL;
+    Selection *selection_c = NULL;
+    WaitlistPromotionReport promotion;
+    int selection_before;
+    int waitlist_before;
+
+    load_app(&app, &report);
+
+    fill_offering_input(&app, &input, "K920", "C001", WEEKDAY_SAT, 3, 4, 1);
+    assert(catalog_offering_add(&app, &input) == CATALOG_OK);
+    k920 = offering_list_find(app.offerings, "K920");
+    assert(k920 != NULL);
+
+    a = add_test_student(&app, "T500000001", 30);
+    b = add_test_student(&app, "T500000002", 30);
+    c = add_test_student(&app, "T500000003", 30);
+
+    selection_before = app.next_selection_no;
+    waitlist_before = app.next_waitlist_no;
+
+    assert(enrollment_select(&app, a, k920, &selection_a) == ENROLL_SELECTED);
+    assert(enrollment_select(&app, b, k920, &selection_b) == ENROLL_WAITLISTED);
+    assert(enrollment_select(&app, c, k920, &selection_c) == ENROLL_WAITLISTED);
+
+    assert(selection_b != NULL);
+    assert(selection_c != NULL);
+    assert(selection_b->status == SEL_WAITLISTED);
+    assert(selection_c->status == SEL_WAITLISTED);
+    assert(k920->wait_queue->count == 2);
+    assert(k920->wait_queue->head->selection == selection_b);
+    assert(k920->wait_queue->tail->selection == selection_c);
+    assert(strcmp(k920->wait_queue->head->queue_id, "H012") == 0);
+    assert(strcmp(k920->wait_queue->tail->queue_id, "H013") == 0);
+    assert(app.next_selection_no == selection_before + 3);
+    assert(app.next_waitlist_no == waitlist_before + 2);
+    assert(a->current_credits == 3);
+    assert(b->current_credits == 0);
+    assert(c->current_credits == 0);
+    assert(k920->enrolled_count == 1);
+    assert(b->timetable[WEEKDAY_SAT][2] == NULL);
+
+    assert(enrollment_drop(&app, a, k920, &promotion) == ENROLL_DROPPED);
+    assert(promotion.promoted_count == 1);
+    assert(promotion.head_blocked == 0);
+    assert(selection_b->status == SEL_SELECTED);
+    assert(b->current_credits == 3);
+    assert(b->timetable[WEEKDAY_SAT][2] == k920);
+    assert(k920->enrolled_count == 1);
+    assert(k920->wait_queue->count == 1);
+    assert(k920->wait_queue->head->selection == selection_c);
+
+    assert(enrollment_drop(&app, b, k920, &promotion) == ENROLL_DROPPED);
+    assert(promotion.promoted_count == 1);
+    assert(promotion.head_blocked == 0);
+    assert(selection_c->status == SEL_SELECTED);
+    assert(c->current_credits == 3);
+    assert(k920->wait_queue->count == 0);
+
+    assert(enrollment_drop(&app, c, k920, &promotion) == ENROLL_DROPPED);
+    assert(promotion.promoted_count == 0);
+    assert(promotion.head_blocked == 0);
+    assert(catalog_offering_delete(&app, "K920") == CATALOG_OK);
+
+    app_destroy(&app);
+    puts("PASS waitlist_fifo");
+}
+
+static void test_waitlist_blocked_head(void)
+{
+    AppState app;
+    ValidationReport report;
+    Student *student;
+    Offering *k006;
+    WaitlistPromotionReport promotion;
+
+    load_app(&app, &report);
+
+    k006 = offering_list_find(app.offerings, "K006");
+    student = student_table_find(&app.students, "2025210001");
+    assert(k006 != NULL);
+    assert(student != NULL);
+    assert(selection_find_by_offering_status(student, k006, SEL_SELECTED) != NULL);
+
+    assert(enrollment_drop(&app, student, k006, &promotion) == ENROLL_DROPPED);
+    assert(promotion.promoted_count == 0);
+    assert(promotion.head_blocked == 1);
+    assert(k006->enrolled_count == 9);
+    assert(k006->wait_queue->count == 6);
+    assert(k006->wait_queue->head != NULL);
+    assert(strcmp(k006->wait_queue->head->queue_id, "H001") == 0);
+    assert(k006->wait_queue->head->selection != NULL);
+    assert(strcmp(k006->wait_queue->head->selection->student->id, "2025210002") == 0);
+    assert(k006->wait_queue->head->selection->status == SEL_WAITLISTED);
+
+    app_destroy(&app);
+    puts("PASS waitlist_blocked_head");
+}
+
 int main(void)
 {
     test_catalog_management();
     test_course_modification_rules();
     test_enrollment_rules();
+    test_offering_management();
+    test_waitlist_fifo();
+    test_waitlist_blocked_head();
     puts("ALL BUSINESS TESTS PASSED");
     return 0;
 }

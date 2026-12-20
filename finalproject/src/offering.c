@@ -21,6 +21,27 @@ Offering *offering_list_find(const Offering *head, const char *id)
     return NULL;
 }
 
+Offering *offering_list_remove(Offering **head, const char *id)
+{
+    Offering **link;
+
+    if (head == NULL || id == NULL || id[0] == '\0') {
+        return NULL;
+    }
+
+    link = head;
+    while (*link != NULL) {
+        Offering *current = *link;
+        if (strcmp(current->id, id) == 0) {
+            *link = current->next;
+            current->next = NULL;
+            return current;
+        }
+        link = &current->next;
+    }
+    return NULL;
+}
+
 int offering_list_append(Offering **head, Offering *offering)
 {
     Offering *current;
